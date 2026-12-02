@@ -26,17 +26,21 @@ type Source interface {
 	Load(ctx context.Context, opts LoadOptions) (digest.Snapshot, error)
 }
 
-// Runner executes a command and returns combined stdout/stderr.
+// Runner executes a command and returns stdout and stderr separately.
 type Runner interface {
-	CombinedOutput(ctx context.Context, name string, args ...string) ([]byte, error)
+	Output(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
 }
 
 // ExecRunner runs processes on the local machine.
 type ExecRunner struct{}
 
-func (ExecRunner) CombinedOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
+func (ExecRunner) Output(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	return cmd.CombinedOutput()
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err = cmd.Run()
+	return outBuf.Bytes(), errBuf.Bytes(), err
 }
 
 // Client loads notifications and open PRs via the GitHub CLI (`gh api`).
@@ -161,24 +165,31 @@ func (c *Client) searchPRs(ctx context.Context, query string) ([]digest.PullRequ
 
 func (c *Client) api(ctx context.Context, args []string) ([]byte, error) {
 	full := append([]string{"api"}, args...)
-	out, err := c.runner().CombinedOutput(ctx, "gh", full...)
+	stdout, stderr, err := c.runner().Output(ctx, "gh", full...)
 	if err != nil {
-		return nil, wrapGHError(err, out)
+		return nil, wrapGHError(err, stdout, stderr)
 	}
-	return bytes.TrimSpace(out), nil
+	// Decode JSON from stdout only; gh often prints warnings on stderr.
+	return bytes.TrimSpace(stdout), nil
 }
 
-func wrapGHError(err error, out []byte) error {
-	msg := githubAPIMessage(out)
+func wrapGHError(err error, stdout, stderr []byte) error {
+	msg := githubAPIMessage(stdout)
 	if msg == "" {
-		msg = strings.TrimSpace(string(out))
+		msg = githubAPIMessage(stderr)
+	}
+	if msg == "" {
+		msg = strings.TrimSpace(string(stderr))
+	}
+	if msg == "" {
+		msg = strings.TrimSpace(string(stdout))
 	}
 	var execErr *exec.Error
 	if errors.As(err, &execErr) && errors.Is(execErr.Err, exec.ErrNotFound) {
 		return fmt.Errorf("gh-digest requires the GitHub CLI (gh). Install it from https://cli.github.com and run: gh auth login")
 	}
 
-	lower := strings.ToLower(msg + " " + err.Error() + " " + string(out))
+	lower := strings.ToLower(msg + " " + err.Error() + " " + string(stdout) + " " + string(stderr))
 	if strings.Contains(lower, "could not locate gh") || strings.Contains(lower, "executable file not found") {
 		return fmt.Errorf("gh-digest requires the GitHub CLI (gh). Install it from https://cli.github.com and run: gh auth login")
 	}
