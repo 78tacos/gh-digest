@@ -106,7 +106,7 @@ func (c *Client) currentUser(ctx context.Context) (digest.User, error) {
 }
 
 func (c *Client) notifications(ctx context.Context, opts LoadOptions) ([]digest.Notification, error) {
-	args := []string{"notifications", "-F", "per_page=100"}
+	args := []string{"notifications", "-X", "GET", "-F", "per_page=100"}
 	if opts.All {
 		args = append(args, "-F", "all=true")
 	}
@@ -137,6 +137,7 @@ func (c *Client) notifications(ctx context.Context, opts LoadOptions) ([]digest.
 func (c *Client) searchPRs(ctx context.Context, query string) ([]digest.PullRequest, error) {
 	args := []string{
 		"search/issues",
+		"-X", "GET",
 		"-f", "q=" + query,
 		"-F", "per_page=100",
 	}

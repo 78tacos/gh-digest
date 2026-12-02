@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,11 +14,13 @@ type fakeRunner struct {
 	outputs map[string][]byte
 	errs    map[string]error
 	calls   []string
+	argv    [][]string
 }
 
 func (f *fakeRunner) CombinedOutput(_ context.Context, name string, args ...string) ([]byte, error) {
 	key := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, key)
+	f.argv = append(f.argv, append([]string{name}, args...))
 	if err, ok := f.errs[key]; ok {
 		return f.outputs[key], err
 	}
@@ -172,5 +175,101 @@ func TestNotificationsPassFlags(t *testing.T) {
 	}
 	if !strings.Contains(joined, "since=2026-09-15T00:00:00Z") {
 		t.Fatalf("missing since in calls:\n%s", joined)
+	}
+}
+
+// resolvedGHAPIMethod models gh api's HTTP method selection:
+// GET by default, POST when -f/-F/--raw-field/--field is passed without -X/--method.
+func resolvedGHAPIMethod(argv []string) string {
+	method := ""
+	hasFields := false
+	for i := 0; i < len(argv); i++ {
+		arg := argv[i]
+		switch {
+		case (arg == "-X" || arg == "--method") && i+1 < len(argv):
+			method = argv[i+1]
+			i++
+		case strings.HasPrefix(arg, "-X="):
+			method = strings.TrimPrefix(arg, "-X=")
+		case strings.HasPrefix(arg, "--method="):
+			method = strings.TrimPrefix(arg, "--method=")
+		case arg == "-f" || arg == "-F" || arg == "--raw-field" || arg == "--field":
+			hasFields = true
+			i++
+		case strings.HasPrefix(arg, "-f=") || strings.HasPrefix(arg, "-F=") ||
+			strings.HasPrefix(arg, "--raw-field=") || strings.HasPrefix(arg, "--field="):
+			hasFields = true
+		}
+	}
+	if method != "" {
+		return strings.ToUpper(method)
+	}
+	if hasFields {
+		return "POST"
+	}
+	return "GET"
+}
+
+func TestLoadUsesExplicitGETForParameterizedAPICalls(t *testing.T) {
+	runner := &fakeRunner{outputs: map[string][]byte{
+		"gh api user":          []byte(`{"login":"octocat"}`),
+		"gh api notifications": []byte(`[]`),
+		"gh api search/issues": []byte(`{"items":[]}`),
+	}}
+
+	since := time.Date(2026, 9, 15, 12, 30, 0, 0, time.UTC)
+	_, err := (&Client{Runner: runner}).Load(context.Background(), LoadOptions{
+		All:           true,
+		Participating: true,
+		Since:         since,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := [][]string{
+		{"gh", "api", "user"},
+		{"gh", "api", "notifications", "-X", "GET", "-F", "per_page=100", "-F", "all=true", "-F", "participating=true", "-F", "since=2026-09-15T12:30:00Z"},
+		{"gh", "api", "search/issues", "-X", "GET", "-f", "q=is:open is:pr author:@me", "-F", "per_page=100"},
+		{"gh", "api", "search/issues", "-X", "GET", "-f", "q=is:open is:pr review-requested:@me", "-F", "per_page=100"},
+		{"gh", "api", "search/issues", "-X", "GET", "-f", "q=is:open is:pr assignee:@me", "-F", "per_page=100"},
+	}
+
+	if !reflect.DeepEqual(runner.argv, want) {
+		t.Fatalf("argv mismatch:\ngot:  %#v\nwant: %#v", runner.argv, want)
+	}
+
+	for _, argv := range runner.argv {
+		if got := resolvedGHAPIMethod(argv); got != "GET" {
+			t.Fatalf("call %v resolved to HTTP %s, want GET", argv, got)
+		}
+	}
+}
+
+func TestDefaultOptionsNotificationsAndSearchUseExplicitGET(t *testing.T) {
+	runner := &fakeRunner{outputs: map[string][]byte{
+		"gh api user":          []byte(`{"login":"octocat"}`),
+		"gh api notifications": []byte(`[]`),
+		"gh api search/issues": []byte(`{"items":[]}`),
+	}}
+
+	_, err := (&Client{Runner: runner}).Load(context.Background(), LoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(runner.argv) != 5 {
+		t.Fatalf("got %d calls, want 5: %#v", len(runner.argv), runner.argv)
+	}
+
+	wantNotifs := []string{"gh", "api", "notifications", "-X", "GET", "-F", "per_page=100"}
+	if !reflect.DeepEqual(runner.argv[1], wantNotifs) {
+		t.Fatalf("notifications argv = %#v, want %#v", runner.argv[1], wantNotifs)
+	}
+
+	for _, argv := range runner.argv {
+		if got := resolvedGHAPIMethod(argv); got != "GET" {
+			t.Fatalf("call %v resolved to HTTP %s, want GET", argv, got)
+		}
 	}
 }
