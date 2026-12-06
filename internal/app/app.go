@@ -85,18 +85,20 @@ func (a *App) Run(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
+	includeNotifs := !cfg.prsOnly
+	includePRs := !cfg.notifsOnly
+
 	snap, err := src.Load(ctx, github.LoadOptions{
-		All:           cfg.all,
-		Participating: cfg.participating,
-		Since:         since,
+		All:                  cfg.all,
+		Participating:        cfg.participating,
+		Since:                since,
+		IncludeNotifications: includeNotifs,
+		IncludePRs:           includePRs,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "gh-digest: %v\n", err)
 		return 1
 	}
-
-	includeNotifs := !cfg.prsOnly
-	includePRs := !cfg.notifsOnly
 	d := digest.Builder{Opts: digest.Options{
 		Now:                  now,
 		NotificationLimit:    cfg.limit,

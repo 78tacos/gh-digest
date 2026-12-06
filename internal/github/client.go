@@ -14,11 +14,14 @@ import (
 	"github.com/78tacos/gh-digest/internal/digest"
 )
 
-// LoadOptions control which notification threads are fetched from GitHub.
+// LoadOptions control which sections and notification threads are fetched from GitHub.
+// If both IncludeNotifications and IncludePRs are false, both sections are loaded.
 type LoadOptions struct {
-	All           bool
-	Participating bool
-	Since         time.Time
+	All                  bool
+	Participating        bool
+	Since                time.Time
+	IncludeNotifications bool
+	IncludePRs           bool
 }
 
 // Source loads a Snapshot for the authenticated user.
@@ -61,22 +64,35 @@ func (c *Client) Load(ctx context.Context, opts LoadOptions) (digest.Snapshot, e
 		return digest.Snapshot{}, err
 	}
 
-	notifs, err := c.notifications(ctx, opts)
-	if err != nil {
-		return digest.Snapshot{}, err
+	includeNotifs := opts.IncludeNotifications
+	includePRs := opts.IncludePRs
+	if !includeNotifs && !includePRs {
+		includeNotifs = true
+		includePRs = true
 	}
 
-	authored, err := c.searchPRs(ctx, "is:open is:pr author:@me")
-	if err != nil {
-		return digest.Snapshot{}, err
+	var notifs []digest.Notification
+	if includeNotifs {
+		notifs, err = c.notifications(ctx, opts)
+		if err != nil {
+			return digest.Snapshot{}, err
+		}
 	}
-	review, err := c.searchPRs(ctx, "is:open is:pr review-requested:@me")
-	if err != nil {
-		return digest.Snapshot{}, err
-	}
-	assigned, err := c.searchPRs(ctx, "is:open is:pr assignee:@me")
-	if err != nil {
-		return digest.Snapshot{}, err
+
+	var authored, review, assigned []digest.PullRequest
+	if includePRs {
+		authored, err = c.searchPRs(ctx, "is:open is:pr author:@me")
+		if err != nil {
+			return digest.Snapshot{}, err
+		}
+		review, err = c.searchPRs(ctx, "is:open is:pr review-requested:@me")
+		if err != nil {
+			return digest.Snapshot{}, err
+		}
+		assigned, err = c.searchPRs(ctx, "is:open is:pr assignee:@me")
+		if err != nil {
+			return digest.Snapshot{}, err
+		}
 	}
 
 	return digest.Snapshot{
@@ -170,7 +186,7 @@ func (c *Client) api(ctx context.Context, args []string) ([]byte, error) {
 }
 
 func wrapGHError(err error, out []byte) error {
-	msg := githubAPIMessage(out)
+	status, msg := githubAPIError(out)
 	if msg == "" {
 		msg = strings.TrimSpace(string(out))
 	}
@@ -186,7 +202,7 @@ func wrapGHError(err error, out []byte) error {
 	if strings.Contains(lower, "resource not accessible by integration") {
 		return fmt.Errorf("this GitHub token cannot read the current user (GitHub App or GITHUB_TOKEN). Authenticate as a user: gh auth login")
 	}
-	if strings.Contains(lower, "401") || strings.Contains(lower, "authentication") || strings.Contains(lower, "gh auth login") {
+	if status == "401" || strings.Contains(lower, "(http 401)") || strings.Contains(lower, "http 401") || strings.Contains(lower, "authentication") || strings.Contains(lower, "gh auth login") {
 		return fmt.Errorf("GitHub CLI is not authenticated. Run: gh auth login")
 	}
 	if msg != "" {
@@ -195,22 +211,22 @@ func wrapGHError(err error, out []byte) error {
 	return fmt.Errorf("gh api: %w", err)
 }
 
-func githubAPIMessage(out []byte) string {
+func githubAPIError(out []byte) (string, string) {
 	i := bytes.IndexByte(out, '{')
 	if i < 0 {
-		return ""
+		return "", ""
 	}
 	var payload struct {
 		Message string `json:"message"`
 		Status  string `json:"status"`
 	}
 	if err := json.NewDecoder(bytes.NewReader(out[i:])).Decode(&payload); err != nil || payload.Message == "" {
-		return ""
+		return "", ""
 	}
 	if payload.Status != "" {
-		return payload.Status + " " + payload.Message
+		return payload.Status, payload.Status + " " + payload.Message
 	}
-	return payload.Message
+	return "", payload.Message
 }
 
 func compact(s string) string {
