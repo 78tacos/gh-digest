@@ -84,6 +84,9 @@ func TestRunTextAndJSON(t *testing.T) {
 	if code := a.Run([]string{"--json", "--prs-only"}, &out, &out); code != 0 {
 		t.Fatalf("json exit %d: %s", code, out.String())
 	}
+	if src.opts.IncludeNotifications || !src.opts.IncludePRs {
+		t.Fatalf("prs-only LoadOptions = %+v, want IncludeNotifications=false IncludePRs=true", src.opts)
+	}
 	if strings.Contains(out.String(), `"notifications"`) {
 		t.Fatalf("prs-only JSON still has notifications: %s", out.String())
 	}
@@ -107,6 +110,9 @@ func TestRunNotifsOnlyAndAll(t *testing.T) {
 	}
 	if !src.opts.All {
 		t.Fatal("expected Load All=true")
+	}
+	if !src.opts.IncludeNotifications || src.opts.IncludePRs {
+		t.Fatalf("notifs-only LoadOptions = %+v, want IncludeNotifications=true IncludePRs=false", src.opts)
 	}
 	if !strings.Contains(out.String(), "acme/web") {
 		t.Fatalf("expected read notification included, got %s", out.String())

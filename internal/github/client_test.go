@@ -273,3 +273,76 @@ func TestDefaultOptionsNotificationsAndSearchUseExplicitGET(t *testing.T) {
 		}
 	}
 }
+
+func TestWrapGHError401Precision(t *testing.T) {
+	// Non-401 error whose body/request ID happens to contain "401".
+	err := wrapGHError(
+		errors.New("exit status 1"),
+		[]byte(`{"message":"Server Error (request_id: 940123)","status":"500"}gh: Server Error (HTTP 500)`),
+	)
+	if err == nil || strings.Contains(err.Error(), "not authenticated") {
+		t.Fatalf("non-401 error misreported as auth failure: %v", err)
+	}
+	if !strings.Contains(err.Error(), "500 Server Error") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// JSON status "401" triggers auth hint even without "authentication" text.
+	err = wrapGHError(
+		errors.New("exit status 1"),
+		[]byte(`{"message":"Bad credentials","status":"401"}`),
+	)
+	if err == nil || !strings.Contains(err.Error(), "gh auth login") {
+		t.Fatalf("JSON 401 got %v, want auth hint", err)
+	}
+
+	// "(HTTP 401)" triggers auth hint.
+	err = wrapGHError(
+		errors.New("exit status 1"),
+		[]byte(`gh: Bad credentials (HTTP 401)`),
+	)
+	if err == nil || !strings.Contains(err.Error(), "gh auth login") {
+		t.Fatalf("(HTTP 401) got %v, want auth hint", err)
+	}
+}
+
+func TestClientLoadSkipsExcludedSections(t *testing.T) {
+	t.Run("notifs-only skips PR search API calls", func(t *testing.T) {
+		runner := &fakeRunner{outputs: map[string][]byte{
+			"gh api user":          []byte(`{"login":"octocat"}`),
+			"gh api notifications": []byte(`[]`),
+		}}
+		_, err := (&Client{Runner: runner}).Load(context.Background(), LoadOptions{
+			IncludeNotifications: true,
+			IncludePRs:           false,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(runner.calls) != 2 {
+			t.Fatalf("got %d calls %v, want 2 (user + notifications)", len(runner.calls), runner.calls)
+		}
+	})
+
+	t.Run("prs-only skips notifications API call", func(t *testing.T) {
+		runner := &fakeRunner{outputs: map[string][]byte{
+			"gh api user":          []byte(`{"login":"octocat"}`),
+			"gh api search/issues": []byte(`{"items":[]}`),
+		}}
+		_, err := (&Client{Runner: runner}).Load(context.Background(), LoadOptions{
+			IncludeNotifications: false,
+			IncludePRs:           true,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(runner.calls) != 4 {
+			t.Fatalf("got %d calls %v, want 4 (user + 3 searches)", len(runner.calls), runner.calls)
+		}
+		for _, call := range runner.calls {
+			if strings.Contains(call, "notifications") {
+				t.Fatalf("unexpected notifications call: %s", call)
+			}
+		}
+	})
+}
