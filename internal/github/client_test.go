@@ -12,20 +12,21 @@ import (
 
 type fakeRunner struct {
 	outputs map[string][]byte
+	stderrs map[string][]byte
 	errs    map[string]error
 	calls   []string
 	argv    [][]string
 }
 
-func (f *fakeRunner) CombinedOutput(_ context.Context, name string, args ...string) ([]byte, error) {
+func (f *fakeRunner) Output(_ context.Context, name string, args ...string) (stdout, stderr []byte, err error) {
 	key := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, key)
 	f.argv = append(f.argv, append([]string{name}, args...))
 	if err, ok := f.errs[key]; ok {
-		return f.outputs[key], err
+		return f.outputs[key], f.stderrs[key], err
 	}
 	if out, ok := f.outputs[key]; ok {
-		return out, nil
+		return out, f.stderrs[key], nil
 	}
 	// Match by API path (args[1] after "api").
 	if len(args) >= 2 && args[0] == "api" {
@@ -33,13 +34,13 @@ func (f *fakeRunner) CombinedOutput(_ context.Context, name string, args ...stri
 		for k, out := range f.outputs {
 			if strings.Contains(k, "api "+pathKey) {
 				if err, ok := f.errs[k]; ok {
-					return out, err
+					return out, f.stderrs[k], err
 				}
-				return out, nil
+				return out, f.stderrs[k], nil
 			}
 		}
 	}
-	return nil, errors.New("unexpected command: " + key)
+	return nil, nil, errors.New("unexpected command: " + key)
 }
 
 func TestClientLoadParsesAPIPayloads(t *testing.T) {
@@ -101,6 +102,32 @@ func TestClientLoadParsesAPIPayloads(t *testing.T) {
 	}
 }
 
+func TestClientLoadIgnoresStderrWarnings(t *testing.T) {
+	// gh often prints upgrade/config warnings on stderr while still exiting 0
+	// with valid JSON on stdout. CombinedOutput would merge those and break
+	// json.Unmarshal; Output must keep streams separate.
+	warn := []byte("A new release of gh is available: 2.40.0 → 2.41.0\n")
+	runner := &fakeRunner{
+		outputs: map[string][]byte{
+			"gh api user":          []byte(`{"login":"octocat"}`),
+			"gh api notifications": []byte(`[]`),
+			"gh api search/issues": []byte(`{"items":[]}`),
+		},
+		stderrs: map[string][]byte{
+			"gh api user":          warn,
+			"gh api notifications": warn,
+			"gh api search/issues": warn,
+		},
+	}
+	snap, err := (&Client{Runner: runner}).Load(context.Background(), LoadOptions{})
+	if err != nil {
+		t.Fatalf("stderr warning broke JSON decode: %v", err)
+	}
+	if snap.User.Login != "octocat" {
+		t.Fatalf("login = %q", snap.User.Login)
+	}
+}
+
 func TestClientLoadAuthError(t *testing.T) {
 	runner := &fakeRunner{
 		outputs: map[string][]byte{
@@ -132,7 +159,8 @@ func TestClientLoadMissingGh(t *testing.T) {
 func TestWrapGHErrorIntegrationToken(t *testing.T) {
 	err := wrapGHError(
 		errors.New("exit status 1"),
-		[]byte(`{"message":"Resource not accessible by integration","status":"403"}gh: Resource not accessible by integration (HTTP 403)`),
+		[]byte(`{"message":"Resource not accessible by integration","status":"403"}`),
+		[]byte(`gh: Resource not accessible by integration (HTTP 403)`),
 	)
 	if err == nil || !strings.Contains(err.Error(), "gh auth login") {
 		t.Fatalf("got %v", err)
