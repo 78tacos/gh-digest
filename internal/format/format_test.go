@@ -113,4 +113,12 @@ func TestTruncate(t *testing.T) {
 	if got != "abcdefg..." {
 		t.Fatalf("got %q", got)
 	}
+	gotUTF8 := truncate("héllo wörld 🚀🚀", 10)
+	if gotUTF8 != "héllo w..." {
+		t.Fatalf("utf8 truncate got %q", gotUTF8)
+	}
+	gotCtrl := truncate("hi\x1b[31mred\x07!", 40)
+	if gotCtrl != "hi[31mred!" {
+		t.Fatalf("control strip got %q", gotCtrl)
+	}
 }

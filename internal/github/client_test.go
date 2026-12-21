@@ -306,7 +306,8 @@ func TestWrapGHError401Precision(t *testing.T) {
 	// Non-401 error whose body/request ID happens to contain "401".
 	err := wrapGHError(
 		errors.New("exit status 1"),
-		[]byte(`{"message":"Server Error (request_id: 940123)","status":"500"}gh: Server Error (HTTP 500)`),
+		[]byte(`{"message":"Server Error (request_id: 940123)","status":"500"}`),
+		[]byte(`gh: Server Error (HTTP 500)`),
 	)
 	if err == nil || strings.Contains(err.Error(), "not authenticated") {
 		t.Fatalf("non-401 error misreported as auth failure: %v", err)
@@ -319,14 +320,16 @@ func TestWrapGHError401Precision(t *testing.T) {
 	err = wrapGHError(
 		errors.New("exit status 1"),
 		[]byte(`{"message":"Bad credentials","status":"401"}`),
+		nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), "gh auth login") {
 		t.Fatalf("JSON 401 got %v, want auth hint", err)
 	}
 
-	// "(HTTP 401)" triggers auth hint.
+	// "(HTTP 401)" on stderr triggers auth hint.
 	err = wrapGHError(
 		errors.New("exit status 1"),
+		nil,
 		[]byte(`gh: Bad credentials (HTTP 401)`),
 	)
 	if err == nil || !strings.Contains(err.Error(), "gh auth login") {
