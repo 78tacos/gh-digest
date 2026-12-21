@@ -182,6 +182,9 @@ func TestParseSince(t *testing.T) {
 	if _, err := ParseSince("nope", now); err == nil {
 		t.Fatal("expected error")
 	}
+	if _, err := ParseSince("999999999d", now); err == nil {
+		t.Fatal("expected overflow error for huge day duration")
+	}
 }
 
 func TestConflictingSectionFlags(t *testing.T) {

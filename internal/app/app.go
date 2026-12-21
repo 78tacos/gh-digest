@@ -191,8 +191,9 @@ func ParseSince(value string, now time.Time) (time.Time, error) {
 		return t, nil
 	}
 	if strings.HasSuffix(value, "d") {
+		const maxSinceDays = 106751 // math.MaxInt64 / (24 * time.Hour)
 		days, err := strconv.Atoi(strings.TrimSuffix(value, "d"))
-		if err != nil || days < 0 {
+		if err != nil || days < 0 || days > maxSinceDays {
 			return time.Time{}, fmt.Errorf("invalid day duration %q", value)
 		}
 		return now.Add(-time.Duration(days) * 24 * time.Hour), nil

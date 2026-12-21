@@ -149,13 +149,26 @@ func formatPR(now time.Time, pr digest.PullRequest) string {
 	)
 }
 
+func stripControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func truncate(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if n <= 0 || len(s) <= n {
+	s = strings.TrimSpace(stripControl(s))
+	if n <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= n {
 		return s
 	}
 	if n <= 3 {
-		return s[:n]
+		return string(runes[:n])
 	}
-	return strings.TrimSpace(s[:n-3]) + "..."
+	return strings.TrimSpace(string(runes[:n-3])) + "..."
 }
